@@ -121,6 +121,8 @@ export async function GET(request: Request) {
       {
         ok: false,
         error: "refresh_failed",
+        // Only reachable after authorization; lets cron callers see the cause without Vercel logs.
+        message: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
         durationMs: Date.now() - startedAt,
       },
       {
