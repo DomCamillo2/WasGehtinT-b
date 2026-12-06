@@ -3,7 +3,7 @@ import "server-only";
 import { ApifyClient } from "apify-client";
 import { GoogleGenAI } from "@google/genai";
 
-const APIFY_ACTOR_ID = "apify/instagram-profile-scraper";
+const APIFY_ACTOR_ID = "apify/instagram-scraper";
 const MAX_POSTS = 3;
 const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash-lite"] as const;
 const GEMINI_MAX_RETRIES_PER_MODEL = 2;
@@ -116,10 +116,10 @@ function extractInstagramPostCandidate(username: string, post: unknown): Instagr
   }
 
   const externalId =
-    normalizePostId(postObj.id)
-    ?? normalizePostId(postObj.shortCode)
+    normalizePostId(postObj.shortCode)
     ?? normalizePostId(postObj.shortcode)
-    ?? normalizePostId(postObj.code);
+    ?? normalizePostId(postObj.code)
+    ?? normalizePostId(postObj.id);
 
   if (!externalId) {
     return null;
@@ -158,21 +158,6 @@ function selectRecentPosts(posts: InstagramPostCandidate[], limit: number): Inst
     .filter((post) => !post.postedAt || nowMs - Date.parse(post.postedAt) <= MAX_POST_AGE_MS)
     .sort((left, right) => (right.postedAt ?? "").localeCompare(left.postedAt ?? ""))
     .slice(0, limit);
-}
-
-function extractInstagramPostCandidatesFromItem(username: string, item: unknown): InstagramPostCandidate[] {
-  const itemObj = toObjectRecord(item);
-  if (!itemObj) {
-    return [];
-  }
-
-  const latestPosts = Array.isArray(itemObj.latestPosts) ? itemObj.latestPosts : [];
-  const timelinePosts = Array.isArray(itemObj.latestIgtvVideos) ? itemObj.latestIgtvVideos : [];
-  const allPosts = [...latestPosts, ...timelinePosts];
-
-  return allPosts
-    .map((post) => extractInstagramPostCandidate(username, post))
-    .filter((post): post is InstagramPostCandidate => post !== null);
 }
 
 const CAPTION_MAX_CHARS = 500;
@@ -296,90 +281,142 @@ function parseGeminiJsonArray(raw: string): ScrapedEvent[] {
   return events;
 }
 
-async function fetchInstagramDatasetItems(usernames: string[]) {
-  const apifyApiToken = getRequiredValue(
-    process.env.APIFY_API_TOKEN ??
-      process.env.APIFY_API_KEY ??
-      process.env.Apify_API_KEY ??
-      process.env.apify_api_key ??
-      process.env.APIFY_TOKEN,
-    "APIFY_API_TOKEN",
+function normalizeUsernames(usernames: string[]): string[] {
+  return Array.from(
+    new Set(usernames.map((name) => name.trim().replace(/^@/, "").toLowerCase()).filter(Boolean)),
   );
+}
 
-  const apify = new ApifyClient({ token: apifyApiToken });
-  // The profile scraper returns one item per profile (with latestPosts), so batch all
-  // usernames into a single actor run instead of one slow run per venue.
-  const run = await apify.actor(APIFY_ACTOR_ID).call({ usernames });
+function getApifyClient(): ApifyClient {
+  // Only the new account's token is read on purpose; never log its value.
+  return new ApifyClient({ token: getRequiredValue(process.env.NewAPIFYKEY, "NewAPIFYKEY") });
+}
 
+function buildInstagramScraperInput(usernames: string[], limit: number, sinceIso: string | null) {
+  return {
+    resultsType: "posts",
+    directUrls: usernames.map((name) => `https://www.instagram.com/${name}/`),
+    resultsLimit: limit,
+    onlyPostsNewerThan: sinceIso ?? "3 days",
+    addParentData: false,
+  };
+}
+
+function clampPostLimit(limit: number): number {
+  return Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 10) : MAX_POSTS;
+}
+
+/** Posts have no username field of their own; fall back from ownerUsername to the input profile URL. */
+function usernameOfDatasetItem(item: Record<string, unknown>): string {
+  const raw = String(item.ownerUsername ?? item.inputUrl ?? "");
+  return raw
+    .toLowerCase()
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//, "")
+    .replace(/[/?].*$/, "");
+}
+
+/**
+ * Start ONE Apify run for all profiles and return immediately. Apify calls `webhookUrl` when the
+ * run ends (any terminal state), so the caller never waits for the scrape.
+ * `maxTotalChargeUsd` is a hard per-run cost cap.
+ */
+export async function startInstagramPostsRun(options: {
+  usernames: string[];
+  limitPerProfile: number;
+  /** Posts older than this are skipped by the actor; null = "3 days". */
+  sinceIso: string | null;
+  webhookUrl: string;
+  webhookSecret: string;
+  maxChargeUsd?: number;
+}): Promise<{ runId: string; startedAt: string }> {
+  const usernames = normalizeUsernames(options.usernames);
+  if (usernames.length === 0) {
+    throw new Error("No Instagram profiles to scrape.");
+  }
+
+  const run = await getApifyClient()
+    .actor(APIFY_ACTOR_ID)
+    .start(buildInstagramScraperInput(usernames, clampPostLimit(options.limitPerProfile), options.sinceIso), {
+      maxTotalChargeUsd: options.maxChargeUsd ?? 0.1,
+      webhooks: [
+        {
+          eventTypes: ["ACTOR.RUN.SUCCEEDED", "ACTOR.RUN.FAILED", "ACTOR.RUN.TIMED_OUT", "ACTOR.RUN.ABORTED"],
+          requestUrl: options.webhookUrl,
+          headersTemplate: JSON.stringify({ "x-apify-webhook-secret": options.webhookSecret }),
+        },
+      ],
+    });
+
+  return { runId: run.id, startedAt: run.startedAt instanceof Date ? run.startedAt.toISOString() : new Date().toISOString() };
+}
+
+/**
+ * Turn a finished run's dataset into posts per profile. Profiles without new posts are simply
+ * absent (empty list) — with the date filter that is the normal case, not an error.
+ */
+export async function fetchInstagramPostsFromDataset(
+  datasetId: string,
+  usernames: string[],
+  limitPerProfile: number,
+): Promise<Map<string, InstagramPostCandidate[] | Error>> {
+  const normalized = normalizeUsernames(usernames);
+  const effectiveLimit = clampPostLimit(limitPerProfile);
+  const { items } = await getApifyClient().dataset(datasetId).listItems({
+    limit: Math.max(normalized.length, 1) * effectiveLimit * 3,
+    clean: true,
+  });
+
+  const grouped = new Map<string, InstagramPostCandidate[]>();
+  const errors = new Map<string, Error>();
+  for (const item of items) {
+    const itemObj = toObjectRecord(item);
+    if (!itemObj) continue;
+    const username = usernameOfDatasetItem(itemObj);
+    if (!username || !normalized.includes(username)) continue;
+
+    if (typeof itemObj.error === "string") {
+      if (itemObj.error !== "no_items") {
+        errors.set(username, new Error(`Apify: ${itemObj.error}`));
+      }
+      continue;
+    }
+    const candidate = extractInstagramPostCandidate(username, itemObj);
+    if (candidate) {
+      grouped.set(username, [...(grouped.get(username) ?? []), candidate]);
+    }
+  }
+
+  const result = new Map<string, InstagramPostCandidate[] | Error>();
+  for (const username of normalized) {
+    const posts = grouped.get(username);
+    const error = errors.get(username);
+    result.set(username, posts ? selectRecentPosts(posts, effectiveLimit) : error ?? []);
+  }
+  return result;
+}
+
+/** Synchronous single-profile fetch (waits for the run) — only for the manual test route. */
+export async function fetchLatestInstagramPosts(username: string, limit: number = MAX_POSTS): Promise<InstagramPostCandidate[]> {
+  const normalizedUsername = username.trim().replace(/^@/, "").toLowerCase();
+  if (!normalizedUsername) {
+    throw new Error("Instagram username is required.");
+  }
+
+  const apify = getApifyClient();
+  const effectiveLimit = clampPostLimit(limit);
+  const run = await apify
+    .actor(APIFY_ACTOR_ID)
+    .call(buildInstagramScraperInput([normalizedUsername], effectiveLimit, "7 days"), { maxTotalChargeUsd: 0.05 });
   if (run.status && run.status !== "SUCCEEDED") {
     throw new Error(`Apify run ${run.id} finished with status ${run.status}`);
   }
   if (!run.defaultDatasetId) {
     return [];
   }
-
-  const datasetItems = await apify.dataset(run.defaultDatasetId).listItems({
-    limit: Math.max(usernames.length, 1) * 2,
-    clean: true,
-  });
-
-  return datasetItems.items;
-}
-
-/**
- * Fetch recent posts for several profiles in one Apify run. Profiles missing from the
- * dataset (private, renamed, blocked) map to an Error so callers can report them.
- */
-export async function fetchLatestInstagramPostsForUsers(
-  usernames: string[],
-  limit: number = MAX_POSTS,
-): Promise<Map<string, InstagramPostCandidate[] | Error>> {
-  const normalized = Array.from(
-    new Set(usernames.map((name) => name.trim().replace(/^@/, "").toLowerCase()).filter(Boolean)),
-  );
-  const result = new Map<string, InstagramPostCandidate[] | Error>();
-  if (normalized.length === 0) return result;
-
-  const effectiveLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 10) : MAX_POSTS;
-  const items = await fetchInstagramDatasetItems(normalized);
-
-  for (const item of items) {
-    const itemObj = toObjectRecord(item);
-    const username = String(itemObj?.username ?? itemObj?.inputUrl ?? "")
-      .toLowerCase()
-      .replace(/^https?:\/\/(www\.)?instagram\.com\//, "")
-      .replace(/\/.*$/, "");
-    if (!username || !normalized.includes(username)) continue;
-    if (typeof itemObj?.error === "string") {
-      result.set(username, new Error(`Apify: ${itemObj.error}`));
-      continue;
-    }
-    const candidates = extractInstagramPostCandidatesFromItem(username, item);
-    result.set(username, selectRecentPosts(candidates, effectiveLimit));
-  }
-
-  for (const username of normalized) {
-    if (!result.has(username)) {
-      result.set(username, new Error("Profile missing from Apify dataset (private, renamed or blocked?)"));
-    }
-  }
-
-  return result;
-}
-
-export async function fetchLatestInstagramPosts(username: string, limit: number = MAX_POSTS): Promise<InstagramPostCandidate[]> {
-  const normalizedUsername = username.trim().replace(/^@/, "");
-  if (!normalizedUsername) {
-    throw new Error("Instagram username is required.");
-  }
-
-  const effectiveLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 10) : MAX_POSTS;
-  const items = await fetchInstagramDatasetItems([normalizedUsername]);
-
-  return selectRecentPosts(
-    items.flatMap((item) => extractInstagramPostCandidatesFromItem(normalizedUsername, item)),
-    effectiveLimit,
-  );
+  const posts = await fetchInstagramPostsFromDataset(run.defaultDatasetId, [normalizedUsername], effectiveLimit);
+  const fetched = posts.get(normalizedUsername);
+  if (fetched instanceof Error) throw fetched;
+  return fetched ?? [];
 }
 
 async function tryParseWithKey(apiKey: string, prompt: string): Promise<ScrapedEvent[]> {
