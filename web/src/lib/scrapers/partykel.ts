@@ -19,14 +19,25 @@ export async function fetchPartykelEvents(): Promise<PartyCard[]> {
     const seen = new Set<string>();
     const nowMs = Date.now();
 
-    $("a[href*='/events/view/id/']").each((_, node) => {
+    // Day page groups listings under <div class="region">...Tübingen</div> + <div class="boxpadding">.
+    // Links are relative ("events/view/id/…"), so match without a leading slash.
+    const tuebingenBoxes = $("div.region")
+      .filter((_, el) => /t(ü|ue)bingen/i.test($(el).text()))
+      .map((_, el) => $(el).nextAll(".boxpadding").first().get(0))
+      .get();
+    const scopedLinks = tuebingenBoxes.length > 0;
+    const eventLinks = scopedLinks
+      ? $(tuebingenBoxes).find("a[href*='events/view/id/']")
+      : $("a[href*='events/view/id/']");
+
+    eventLinks.each((_, node) => {
       const eventLink = $(node).attr("href") ?? "";
       const eventTitle = $(node).text().replace(/\s+/g, " ").trim();
       if (!eventTitle) return;
 
-      const locationLink = $(node).closest("p,li,div,tr").find("a[href*='/locations/view/id/']").first();
+      const locationLink = $(node).closest("p,li,div,tr").find("a[href*='locations/view/id/']").first();
       const locationName = locationLink.text().replace(/\s+/g, " ").trim() || "Tübingen";
-      if (!/tuebingen|tübingen/i.test(locationName)) return;
+      if (!scopedLinks && !/tuebingen|tübingen/i.test(locationName)) return;
 
       const dateMatch = eventLink.match(/\/date\/(\d{9,11})/);
       if (!dateMatch) return;

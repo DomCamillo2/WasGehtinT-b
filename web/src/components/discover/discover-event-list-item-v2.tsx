@@ -105,9 +105,7 @@ export function DiscoverEventListItemV2({
               <span className="text-[14px] font-bold">{n}</span>
               <span className="text-[12px] font-medium text-[color:var(--muted-foreground)]">dabei</span>
             </span>
-          ) : (
-            <span className="text-xs font-medium tabular-nums text-[color:var(--muted-foreground)]">0 dabei</span>
-          )}
+          ) : null}
           {isHot ? (
             <span className="rounded-md border border-[color:var(--accent)]/70 bg-[color:var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--primary-foreground)] sm:px-2 sm:text-[11px]">
               Im Trend

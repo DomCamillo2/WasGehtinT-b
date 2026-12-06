@@ -26,6 +26,8 @@ async function fetchGenericCalendarEvents(config: {
   categorySlug: string;
   scope?: "daytime" | "nightlife" | "mixed";
   selectors?: string[];
+  /** Structured list markup: item container + title/date/link selectors (relative to item). */
+  list?: { item: string; title: string; date?: string; link?: string };
   publicLat?: number | null;
   publicLng?: number | null;
 }): Promise<PartyCard[]> {
@@ -70,7 +72,8 @@ async function fetchGenericCalendarEvents(config: {
             continue;
           }
 
-          const name = String(item.name ?? "").trim();
+          // JSON-LD names often carry HTML entities (WordPress: "LP &#8211; Listening Pleasures").
+          const name = cheerio.load(`<p>${String(item.name ?? "")}</p>`)("p").text().replace(/\s+/g, " ").trim();
           if (!name || name.length < 2) continue;
 
           const startRaw = item.startDate;
@@ -146,6 +149,76 @@ async function fetchGenericCalendarEvents(config: {
       return events
         .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime())
         .slice(0, 40);
+    }
+
+    // Site-specific list markup (title / date / link per item) beats generic text heuristics.
+    if (config.list) {
+      const list = config.list;
+      $(list.item).each((_, node) => {
+        const item = $(node);
+        const dateText = (list.date ? item.find(list.date).first().text() : item.text())
+          .replace(/\s+/g, " ")
+          .trim();
+        const startsAtDate = parseDateTimeFromText(dateText);
+        if (!startsAtDate) return;
+        if (startsAtDate.getTime() < now - 24 * 60 * 60 * 1000) return;
+        if (startsAtDate.getTime() > now + 160 * 24 * 60 * 60 * 1000) return;
+
+        const rawTitle = item.find(list.title).first().text().replace(/\s+/g, " ").trim();
+        if (!rawTitle || rawTitle.length < 2) return;
+
+        const linkNode = list.link ? item.find(list.link).first() : item.is("a") ? item : item.find("a").first();
+        const href = linkNode.attr("href")?.trim();
+        let externalLink = config.url;
+        if (href) {
+          try {
+            externalLink = new URL(href, config.url).toString();
+          } catch {
+            // keep listing URL
+          }
+        }
+
+        const description = `${config.locationName} – ${config.categoryLabel}`;
+        const title = sanitizeExternalEventTitle(rawTitle, {
+          description,
+          externalLink,
+          fallback: config.vibeLabel,
+        }).slice(0, 140);
+
+        const eventId = generateEventId(config.source, startsAtDate, title);
+        if (seenIds.has(eventId)) return;
+        seenIds.add(eventId);
+
+        events.push({
+          id: eventId,
+          source: config.source,
+          title,
+          description,
+          starts_at: startsAtDate.toISOString(),
+          ends_at: new Date(startsAtDate.getTime() + 2 * 60 * 60 * 1000).toISOString(),
+          max_guests: 0,
+          contribution_cents: 0,
+          public_lat: publicLat,
+          public_lng: publicLng,
+          is_external: true,
+          external_link: externalLink,
+          vibe_label: config.vibeLabel,
+          spots_left: 0,
+          location_name: config.locationName,
+          category_slug: config.categorySlug,
+          category_label: config.categoryLabel,
+          event_scope: config.scope ?? "daytime",
+          is_all_day: false,
+          audience_label: "Alle",
+          price_info: null,
+        } as PartyCard);
+      });
+
+      if (events.length > 0) {
+        return events
+          .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime())
+          .slice(0, 40);
+      }
     }
 
     const selectors = config.selectors ?? [
@@ -240,6 +313,12 @@ export async function fetchUniCalendarEvents(): Promise<PartyCard[]> {
     categoryLabel: "Workshop",
     categorySlug: "workshop",
     scope: "daytime",
+    list: {
+      item: ".ut-news-item",
+      title: ".ut-news-item__title",
+      date: ".ut-news-item__datetime",
+      link: "a.ut-news-item__title-link",
+    },
   });
 }
 
@@ -252,6 +331,12 @@ export async function fetchSudhausEvents(): Promise<PartyCard[]> {
     categoryLabel: "Kultur",
     categorySlug: "culture",
     scope: "daytime",
+    list: {
+      item: ".event__item",
+      title: ".event__link .text, .event__link",
+      date: ".event__info",
+      link: "a.event__link",
+    },
   });
 }
 
@@ -276,6 +361,7 @@ export async function fetchDaiEvents(): Promise<PartyCard[]> {
     categoryLabel: "Kultur",
     categorySlug: "culture",
     scope: "daytime",
+    list: { item: "a.searchItem", title: "h4", date: ".dateColumn" },
   });
 }
 

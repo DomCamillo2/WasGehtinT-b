@@ -15,12 +15,15 @@
 | `diginights.ts` | Diginights (Tübingen geo filter) |
 | `epplehaus.ts` | Epplehaus ICS |
 | `markets.ts` | Stadt markets + Flohmarkt |
-| `partykel.ts` | Partykel day list |
+| `partykel.ts` | Partykel day list (Tübingen region box) |
+| `tuebingen-highlights.ts` | City "Vorschau" of big events (Stocherkahnrennen, Flohmärkte, Sommerfest …) — explicit years, 400-day horizon via `EXTERNAL_EVENTS_LONG_HORIZON_MS`; page slug auto-discovered yearly |
 | `reddit.ts` | Reddit event heuristics (per-subreddit batches) |
 | `source-discovery.ts` | Log-only candidate finder (not ingest) |
 | `official-venues.ts` | Barrel re-exports for existing imports |
 
-Kuckuck + Clubhaus live in `external-events-fetch-service.ts` (weekly program / FSRVV table).
+Kuckuck + Clubhaus live in `external-events-fetch-service.ts` (weekly program / FSRVV table; Clubhaus URL auto-discovered via FSRVV search, `CLUBHAUS_EVENTS_URL` overrides).
+
+A source that fetches OK but parses **zero** events is reported as `sourcesEmpty` and is **not** stale-swept (markup drift must not wipe the feed).
 
 Instagram is separate: `lib/scrape-events.ts` + `app/api/cron/scrape/route.ts`.
 

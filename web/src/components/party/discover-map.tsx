@@ -422,7 +422,7 @@ export function DiscoverMapEventList({
 }: {
   parties: DiscoverEvent[];
   formatEventDate: (iso: string) => string;
-  formatEventTime: (iso: string) => string;
+  formatEventTime: (event: DiscoverEvent) => string;
   venueLabel: (event: DiscoverEvent) => string;
 }) {
   if (!parties.length) return null;
@@ -441,7 +441,7 @@ export function DiscoverMapEventList({
               <span className="min-w-0">
                 <span className="block truncate text-sm font-semibold text-[color:var(--foreground)]">{event.title}</span>
                 <span className="mt-0.5 block truncate text-xs text-[color:var(--muted-foreground)]">
-                  {venueLabel(event)} · {formatEventDate(event.startsAt)} {formatEventTime(event.startsAt)}
+                  {venueLabel(event)} · {formatEventDate(event.startsAt)} {formatEventTime(event)}
                 </span>
               </span>
             </Link>

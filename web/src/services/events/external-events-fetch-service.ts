@@ -17,25 +17,46 @@ import {
   fetchClubVoltaireEvents,
   fetchDaiEvents,
   fetchPartykelEvents,
+  fetchTuebingenHighlightEvents,
   fetchRedditEventBatches,
   type SourceScrapeResult,
 } from "@/lib/scrapers/official-venues";
+import { EXTERNAL_EVENTS_LONG_HORIZON_MS } from "@/lib/external-event-sources";
 import { discoverImportantEventSourceCandidates } from "@/lib/scrapers/source-discovery";
 
 const KUCKUCK_PROGRAM_URL = "https://kuckuck-bar.de/wochenprogramm/";
 const KUCKUCK_LAT = 48.5413588;
 const KUCKUCK_LNG = 9.0599431;
-const FSRVV_CLUBHAUS_URL = (
-  process.env.CLUBHAUS_EVENTS_URL?.trim() ||
-  "https://www.fsrvv.de/2026/03/06/clubhausfesttermine-sose-2026/"
-);
+const FSRVV_CLUBHAUS_URL_OVERRIDE = process.env.CLUBHAUS_EVENTS_URL?.trim() || null;
+const FSRVV_CLUBHAUS_FALLBACK_URL = "https://www.fsrvv.de/2026/07/24/clubhausfeste-wise-26-27/";
+const FSRVV_CLUBHAUS_SEARCH_URL = "https://www.fsrvv.de/?s=clubhaus";
 const CLUBHAUS_LAT = 48.5243852;
 const CLUBHAUS_LNG = 9.0605991;
 
-if (!process.env.CLUBHAUS_EVENTS_URL?.trim()) {
-  console.warn(
-    "[external-events] CLUBHAUS_EVENTS_URL unset — using seasonal fallback URL that will go stale.",
-  );
+/**
+ * FSRVV posts a new "Clubhausfest-Termine" article every semester. Pick the newest one from
+ * the site search so the source does not silently go stale; CLUBHAUS_EVENTS_URL still wins.
+ */
+async function resolveClubhausEventsUrl(): Promise<string> {
+  if (FSRVV_CLUBHAUS_URL_OVERRIDE) {
+    return FSRVV_CLUBHAUS_URL_OVERRIDE;
+  }
+  try {
+    const html = await fetchSourceText("clubhaus", FSRVV_CLUBHAUS_SEARCH_URL);
+    const matches = Array.from(
+      html.matchAll(/https:\/\/www\.fsrvv\.de\/(\d{4})\/(\d{2})\/(\d{2})\/clubhaus[a-z0-9-]*\//gi),
+    );
+    const newest = matches
+      .map((match) => ({ url: match[0], key: `${match[1]}${match[2]}${match[3]}` }))
+      .sort((left, right) => right.key.localeCompare(left.key))[0];
+    if (newest) {
+      return newest.url;
+    }
+    logExternalSourceWarning("clubhaus", "No Clubhausfest post found via FSRVV search; using fallback URL.");
+  } catch (error) {
+    logExternalSourceWarning("clubhaus", "FSRVV search failed; using fallback URL.", error);
+  }
+  return FSRVV_CLUBHAUS_FALLBACK_URL;
 }
 
 function logExternalSourceWarning(source: string, message: string, details?: unknown): void {
@@ -55,6 +76,8 @@ export type ExternalEventsFetchBundle = {
   events: PartyCard[];
   sourcesSucceeded: string[];
   sourcesFailed: Array<{ source: string; error: string }>;
+  /** Fetched OK but parsed zero events — usually markup drift. Not stale-swept. */
+  sourcesEmpty: string[];
 };
 
 type ParsedEvent = {
@@ -275,6 +298,37 @@ function buildEventSignature(event: PartyCard): string {
   return `${dayKey}|${location}|${title}`;
 }
 
+const HIGHLIGHT_STOPWORDS = new Set(["tubinger", "tuebinger", "tubingen", "tuebingen", "festival"]);
+
+function significantTitleWords(title: string | null | undefined): Set<string> {
+  return new Set(
+    normalizeForDedupe(title)
+      .split(" ")
+      .filter((word) => word.length >= 6 && !HIGHLIGHT_STOPWORDS.has(word))
+      // 6-char stems so German compounds match ("fruhlings-" ~ "fruhlingsmarkt").
+      .map((word) => word.slice(0, 6)),
+  );
+}
+
+/**
+ * City "Vorschau" highlights overlap venue/market scrapers (e.g. "Frühlings- und Antiquitätenmarkt"
+ * vs "Antiquitäten- und Frühlingsmarkt"). Prefer the more specific venue row on the same day.
+ */
+function isHighlightDuplicateOfVenueEvent(event: PartyCard, all: PartyCard[]): boolean {
+  if (event.source !== "tuebingen-highlights") return false;
+  const day = berlinDayKeyFromDate(new Date(event.starts_at));
+  const words = significantTitleWords(event.title);
+  if (!day || words.size === 0) return false;
+  return all.some((other) => {
+    if (other === event || other.source === "tuebingen-highlights") return false;
+    if (berlinDayKeyFromDate(new Date(other.starts_at)) !== day) return false;
+    for (const word of significantTitleWords(other.title)) {
+      if (words.has(word)) return true;
+    }
+    return false;
+  });
+}
+
 function scoreEventForDedupe(event: PartyCard): number {
   let score = 0;
   if (Number.isFinite(event.public_lat) && Number.isFinite(event.public_lng)) score += 2;
@@ -284,7 +338,7 @@ function scoreEventForDedupe(event: PartyCard): number {
 }
 
 async function fetchFsrvvClubhausEvents(): Promise<PartyCard[]> {
-  const html = await fetchSourceText("clubhaus", FSRVV_CLUBHAUS_URL);
+  const html = await fetchSourceText("clubhaus", await resolveClubhausEventsUrl());
   const $ = cheerio.load(html);
   const tableRows = $("article table tr");
   const parsedEvents: Array<{
@@ -309,6 +363,11 @@ async function fetchFsrvvClubhausEvents(): Promise<PartyCard[]> {
     const match = dateText.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
 
     if (!match) {
+      return;
+    }
+
+    // Empty slots are listed as "/" or "-" — no fest that week.
+    if (!/[a-z0-9\u00c0-\u024f]/i.test(titleText)) {
       return;
     }
 
@@ -411,6 +470,7 @@ const getCachedExternalEventsBundle = unstable_cache(
       clubVoltaire,
       dai,
       partykel,
+      highlights,
       redditBatches,
     ] = await Promise.all([
       runSource("kuckuck", fetchKuckuckEvents),
@@ -425,6 +485,7 @@ const getCachedExternalEventsBundle = unstable_cache(
       runSource("club-voltaire", fetchClubVoltaireEvents),
       runSource("dai", fetchDaiEvents),
       runSource("partykel", fetchPartykelEvents),
+      runSource("tuebingen-highlights", fetchTuebingenHighlightEvents),
       fetchRedditEventBatches(),
     ]);
 
@@ -450,10 +511,22 @@ const getCachedExternalEventsBundle = unstable_cache(
       clubVoltaire,
       dai,
       partykel,
+      highlights,
       ...redditBatches,
     ];
 
-    const sourcesSucceeded = results.filter((result) => result.ok).map((result) => result.source);
+    // A source that "succeeds" with zero events is almost always a parser broken by markup
+    // drift. Treat it as not-succeeded for stale sweeps so last good rows survive; expired rows
+    // still age out via the ends_at sweep.
+    const sourcesSucceeded = results
+      .filter((result) => result.ok && result.events.length > 0)
+      .map((result) => result.source);
+    const sourcesEmpty = results
+      .filter((result) => result.ok && result.events.length === 0)
+      .map((result) => result.source);
+    if (sourcesEmpty.length > 0) {
+      console.warn("[external-events] Sources returned zero events (rows kept):", sourcesEmpty);
+    }
     const sourcesFailed = results
       .filter((result) => !result.ok)
       .map((result) => ({ source: result.source, error: result.error ?? "unknown" }));
@@ -475,8 +548,10 @@ const getCachedExternalEventsBundle = unstable_cache(
       .filter((event) => {
         // Safety net: year-bump scrapers must not invent events ~half a year+ out.
         const startMs = new Date(event.starts_at).getTime();
-        return Number.isFinite(startMs) && startMs <= nowMs + 160 * 24 * 60 * 60 * 1000;
-      });
+        const horizonMs = EXTERNAL_EVENTS_LONG_HORIZON_MS[event.source ?? ""] ?? 160 * 24 * 60 * 60 * 1000;
+        return Number.isFinite(startMs) && startMs <= nowMs + horizonMs;
+      })
+      .filter((event, _index, all) => !isHighlightDuplicateOfVenueEvent(event, all));
 
     const uniqueMap = new Map<string, PartyCard>();
     const signatureMap = new Map<string, PartyCard>();
@@ -501,9 +576,9 @@ const getCachedExternalEventsBundle = unstable_cache(
       (left, right) => new Date(left.starts_at).getTime() - new Date(right.starts_at).getTime(),
     );
 
-    return { events, sourcesSucceeded, sourcesFailed };
+    return { events, sourcesSucceeded, sourcesFailed, sourcesEmpty };
   },
-  ["external-events-v7"],
+  ["external-events-v9"],
   { revalidate: 60 * 5, tags: ["external-events"] },
 );
 

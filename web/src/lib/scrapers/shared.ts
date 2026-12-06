@@ -22,10 +22,15 @@ export const SCHLACHTHAUS_URL = "https://www.schlachthaus-tuebingen.de/";
 export const EPPLEHAUS_ICAL_URL = "https://www.epplehaus.de/events/?ical=1";
 export const TUEBINGEN_MARKETS_URL = "https://www.tuebingen.de/3393.html";
 export const TUEBINGEN_FLEA_MARKETS_URL = "https://www.tuebingen.de/3392.html";
-export const UNI_EVENTS_URL = "https://uni-tuebingen.de/universitaet/aktuelles-und-publikationen/veranstaltungskalender/";
+export const UNI_EVENTS_URL = "https://uni-tuebingen.de/universitaet/campusleben/veranstaltungen/veranstaltungskalender/";
 export const SUDHAUS_URL = "https://www.sudhaus-tuebingen.de/programm/alle.html";
 export const CLUB_VOLTAIRE_URL = "https://club-voltaire.net/kalender/";
 export const DAI_URL = "https://www.dai-tuebingen.de/veranstaltungen/";
+/** Overview that links the current "Vorschau YYYY/YYYY" page (renamed every year). */
+export const TUEBINGEN_HIGHLIGHTS_INDEX_URL =
+  "https://www.tuebingen-info.de/de/tuebinger-flair/kultur-veranstaltungen-tickets";
+export const TUEBINGEN_HIGHLIGHTS_URL =
+  "https://www.tuebingen-info.de/de/tuebinger-flair/kultur-veranstaltungen-tickets/vorschau-2026-2027";
 export const PARTYKEL_URL = "https://www.partykel.info/events/day/events/";
 export const REDDIT_SUBREDDITS = (process.env.EXTERNAL_EVENTS_REDDIT_SUBREDDITS ?? "tuebingen,reutlingen,stuttgart")
   .split(",")

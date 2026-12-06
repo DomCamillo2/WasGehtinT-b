@@ -1,5 +1,6 @@
 "use client";
 
+import { DISCOVER_MAX_WEEKS, nextDiscoverWeeks } from "@/lib/discover-window";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from "react";
 import Image from "next/image";
@@ -59,6 +60,8 @@ const DiscoverCalendarPanelLazy = dynamic(
 
 const LOCAL_UPVOTED_EVENTS_KEY = "wasgeht-upvoted-events-v1";
 const LOAD_MORE_STEP = 12;
+/** "Im Trend" needs real traction, not a single click. */
+const HOT_MIN_UPVOTES = 3;
 const INSTALL_DISMISSED_KEY = "wasgeht-install-dismissed-v1";
 
 type BeforeInstallPromptEvent = Event & {
@@ -121,8 +124,10 @@ function formatEventDate(iso: string) {
   return BERLIN_DATE_SHORT.format(new Date(iso));
 }
 
-function formatEventTime(iso: string) {
-  return BERLIN_TIME.format(new Date(iso));
+function formatEventTime(event: Pick<DiscoverEvent, "startsAt" | "isAllDay">) {
+  // All-day rows (markets, city highlights) carry a placeholder start hour — don't show it as a time.
+  if (event.isAllDay) return "ganztägig";
+  return BERLIN_TIME.format(new Date(event.startsAt));
 }
 
 function venueLabel(event: DiscoverEvent) {
@@ -390,7 +395,7 @@ export function DiscoverFeedV2({
     const coverThrough = endOfIsoMonth(calendarMonth || calendarDate || todayKey);
     const needed = weeksNeededToCoverIsoDate(coverThrough);
     if (needed <= currentWeeks) return;
-    const nextWeeks = Math.min(24, Math.max(currentWeeks + 4, needed));
+    const nextWeeks = Math.min(DISCOVER_MAX_WEEKS, Math.max(nextDiscoverWeeks(currentWeeks), needed));
     if (weeksLoadTargetRef.current === nextWeeks) return;
     weeksLoadTargetRef.current = nextWeeks;
     setWeeksNavPending(true);
@@ -415,7 +420,7 @@ export function DiscoverFeedV2({
 
   const requestMoreWeeks = useCallback(() => {
     if (weeksNavPending || !canLoadMore) return;
-    const nextWeeks = Math.min(24, currentWeeks + 4);
+    const nextWeeks = nextDiscoverWeeks(currentWeeks);
     if (nextWeeks <= currentWeeks) return;
     if (weeksLoadTargetRef.current === nextWeeks) return;
     weeksLoadTargetRef.current = nextWeeks;
@@ -434,6 +439,13 @@ export function DiscoverFeedV2({
     });
   }, []);
 
+  /**
+   * Event count when "Mehr anzeigen" had to fetch more weeks. If the new weeks bring nothing
+   * (quiet season), keep fetching until something appears or the window is exhausted —
+   * otherwise the button looks dead.
+   */
+  const autoLoadFromCountRef = useRef<number | null>(null);
+
   const sortedParties = useMemo(
     () => sortDiscoverByUpvotesThenDate(parties, upvoteCounts),
     [parties, upvoteCounts],
@@ -450,7 +462,7 @@ export function DiscoverFeedV2({
   }, [sortedParties, upvoteCounts, todayKey]);
 
   const hottestParty = useMemo(() => {
-    if (topScore <= 0) return null;
+    if (topScore < HOT_MIN_UPVOTES) return null;
     return (
       sortedParties.find(
         (party) =>
@@ -493,6 +505,31 @@ export function DiscoverFeedV2({
   );
 
   const hasMoreVisible = searchFiltered.length > visibleCount;
+
+  /** One button: reveal already-loaded rows first, otherwise load more weeks and reveal them. */
+  const handleShowMore = useCallback(() => {
+    if (hasMoreVisible) {
+      revealMoreVisible();
+      return;
+    }
+    if (!canLoadMore || weeksNavPending) return;
+    autoLoadFromCountRef.current = searchFiltered.length;
+    // Grow the window now so newly loaded events show up without a second click.
+    setVisibleCount((c) => Math.max(c, searchFiltered.length) + LOAD_MORE_STEP);
+    requestMoreWeeks();
+  }, [canLoadMore, hasMoreVisible, requestMoreWeeks, revealMoreVisible, searchFiltered.length, weeksNavPending]);
+
+  useEffect(() => {
+    const fromCount = autoLoadFromCountRef.current;
+    if (fromCount === null || weeksNavPending) return;
+    if (searchFiltered.length > fromCount || !canLoadMore) {
+      autoLoadFromCountRef.current = null;
+      return;
+    }
+    // Loaded weeks were empty for the current filter — keep going (router nav, scheduled).
+    const id = window.setTimeout(requestMoreWeeks, 0);
+    return () => window.clearTimeout(id);
+  }, [canLoadMore, currentWeeks, requestMoreWeeks, searchFiltered.length, weeksNavPending]);
 
   const filterCounts = useMemo(() => {
     const count = (f: DiscoverFilterKey) =>
@@ -892,7 +929,7 @@ export function DiscoverFeedV2({
                     upvoteCount={upvoteCounts[event.id] ?? event.upvoteCount ?? 0}
                     upvotedByMe={upvotedPartyIds.includes(event.id)}
                     dateLabel={formatEventDate(event.startsAt)}
-                    timeLabel={formatEventTime(event.startsAt)}
+                    timeLabel={formatEventTime(event)}
                     venueLabel={venueLabel(event)}
                     onUpvote={() => void handleUpvote(event.id)}
                   />
@@ -909,7 +946,7 @@ export function DiscoverFeedV2({
                     upvoteCount={upvoteCounts[event.id] ?? event.upvoteCount ?? 0}
                     upvotedByMe={upvotedPartyIds.includes(event.id)}
                     dateLabel={formatEventDate(event.startsAt)}
-                    timeLabel={formatEventTime(event.startsAt)}
+                    timeLabel={formatEventTime(event)}
                     venueLabel={venueLabel(event)}
                     onUpvote={() => void handleUpvote(event.id)}
                   />
@@ -961,31 +998,29 @@ export function DiscoverFeedV2({
           </div>
         )}
 
-        {viewMode !== "map" && viewMode !== "calendar" && hasMoreVisible ? (
-          <div className="flex justify-center scroll-mt-8 pt-4 pb-2 max-sm:scroll-mb-40 max-sm:pb-6">
-            <button
-              type="button"
-              onClick={revealMoreVisible}
-              className="min-h-[44px] rounded-md border border-[color:var(--border-soft)] bg-[color:var(--surface-card)] px-5 py-2.5 text-sm font-medium text-[color:var(--foreground)] hover:border-[color:var(--border-strong)]"
-            >
-              Mehr anzeigen
-            </button>
-          </div>
-        ) : null}
-
-        {viewMode !== "map" && viewMode !== "calendar" && canLoadMore && !hasMoreVisible && searchFiltered.length > 0 ? (
-          <div className="flex justify-center scroll-mt-8 pt-6 pb-2 max-sm:scroll-mb-40 max-sm:pb-8">
-            <button
-              type="button"
-              disabled={weeksNavPending}
-              onClick={requestMoreWeeks}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-[color:var(--accent)] px-5 py-2.5 text-sm font-semibold text-[color:var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-70"
-            >
-              {weeksNavPending ? (
-                <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
-              ) : null}
-              {weeksNavPending ? "Lade weitere Wochen …" : "Mehr Wochen laden"}
-            </button>
+        {viewMode !== "map" && viewMode !== "calendar" && searchFiltered.length > 0 ? (
+          <div className="flex flex-col items-center gap-2 scroll-mt-8 pt-5 pb-2 max-sm:scroll-mb-40 max-sm:pb-8">
+            {hasMoreVisible || canLoadMore ? (
+              <button
+                type="button"
+                disabled={weeksNavPending}
+                aria-busy={weeksNavPending}
+                onClick={handleShowMore}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md border border-[color:var(--border-soft)] bg-[color:var(--surface-card)] px-5 py-2.5 text-sm font-semibold text-[color:var(--foreground)] transition-colors hover:border-[color:var(--accent)]/50 hover:text-[color:var(--accent)] disabled:opacity-70"
+              >
+                {weeksNavPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+                ) : null}
+                {weeksNavPending ? "Lade weitere Events …" : "Mehr anzeigen"}
+              </button>
+            ) : (
+              <p className="text-xs text-[color:var(--muted-foreground)]" role="status">
+                Das war alles für die nächsten {currentWeeks} Wochen.
+              </p>
+            )}
+            <p className="sr-only" aria-live="polite">
+              {visibleEvents.length} von {searchFiltered.length} Events angezeigt
+            </p>
           </div>
         ) : null}
       </main>

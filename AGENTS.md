@@ -65,6 +65,8 @@ Brand / UI direction: cool ink + muted Neckar green + copper accent (`#c4783a` i
 - Put Supabase / `lib/data` imports in UI components
 - Invent far-future events via year-bump without `maxFutureMs` guards
 - Remount Discover feed on `currentWeeks` (breaks scroll / load-more)
+- Show modeled / fake social proof (upvote or "dabei" counts, trend badges, placeholder avatars) — real `event_upvotes` only
+- Count a scraper that parses **zero** events as succeeded for stale sweeps (markup drift wipes the venue)
 
 ## Architecture cheat sheet
 

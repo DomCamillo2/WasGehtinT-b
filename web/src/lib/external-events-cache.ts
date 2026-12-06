@@ -1,5 +1,8 @@
 import { PartyCard } from "@/lib/types";
-import { externalEventsFetchStaleSourceKeys } from "@/lib/external-event-sources";
+import {
+  EXTERNAL_EVENTS_LONG_HORIZON_MS,
+  externalEventsFetchStaleSourceKeys,
+} from "@/lib/external-event-sources";
 import { sanitizeExternalEventTitle } from "@/lib/sanitize-event-title";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 
@@ -93,7 +96,9 @@ async function deleteExpiredRows(nowIso: string): Promise<void> {
 
 async function deleteFarFutureGhostRows(maxStartsAtIso: string): Promise<boolean> {
   const supabase = getSupabaseAdmin();
-  const sources = externalEventsFetchStaleSourceKeys();
+  const sources = externalEventsFetchStaleSourceKeys().filter(
+    (source) => !(source in EXTERNAL_EVENTS_LONG_HORIZON_MS),
+  );
   const { error, count } = await supabase
     .from("external_events_cache")
     .delete({ count: "exact" })
@@ -104,7 +109,20 @@ async function deleteFarFutureGhostRows(maxStartsAtIso: string): Promise<boolean
     throw new Error(`Deleting far-future external events failed: ${error.message}`);
   }
 
-  return (count ?? 0) > 0;
+  let deleted = (count ?? 0) > 0;
+  for (const [source, horizonMs] of Object.entries(EXTERNAL_EVENTS_LONG_HORIZON_MS)) {
+    const longResult = await supabase
+      .from("external_events_cache")
+      .delete({ count: "exact" })
+      .eq("source", source)
+      .gt("starts_at", new Date(Date.now() + horizonMs).toISOString());
+    if (longResult.error) {
+      throw new Error(`Deleting far-future ${source} events failed: ${longResult.error.message}`);
+    }
+    deleted = deleted || (longResult.count ?? 0) > 0;
+  }
+
+  return deleted;
 }
 
 async function deleteStaleForSources(sources: string[], scrapedAt: string): Promise<void> {
