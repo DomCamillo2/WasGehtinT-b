@@ -102,4 +102,4 @@ High-value coverage: title sanitize, Berlin datetime parse, event ID day keys. A
 
 - Set `CLUBHAUS_EVENTS_URL` each semester (seasonal page)
 - Secrets: `CRON_SECRET`, Supabase keys, optional Apify/Gemini for Instagram
-- Vercel `crons` is intentionally empty — freshness is external cron / GH Actions
+- Vercel `crons` (daily, `web/vercel.json`) call the refresh + Instagram routes with `CRON_SECRET` as Bearer automatically; keep that env var set in Vercel. Hobby plan allows daily only — GH Actions (every 6h) is an optional extra if its secrets work
