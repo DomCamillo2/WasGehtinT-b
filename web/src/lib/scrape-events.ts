@@ -21,7 +21,13 @@ export type InstagramPostCandidate = {
   externalId: string;
   sourceUrl: string;
   caption: string;
+  /** ISO timestamp of the post, when Apify returns one. */
+  postedAt: string | null;
+  isPinned: boolean;
 };
+
+/** Posts older than this rarely announce upcoming events (pinned evergreen posts, old flyers). */
+const MAX_POST_AGE_MS = 45 * 24 * 60 * 60 * 1000;
 
 function getRequiredValue(value: string | undefined, missingName: string): string {
   // Vercel sometimes stores secrets with a literal trailing "\n".
@@ -129,7 +135,29 @@ function extractInstagramPostCandidate(username: string, post: unknown): Instagr
     return null;
   }
 
-  return { externalId, sourceUrl, caption };
+  const timestampRaw = postObj.timestamp ?? postObj.takenAtTimestamp ?? postObj.taken_at_timestamp;
+  let postedAt: string | null = null;
+  if (typeof timestampRaw === "string" && !Number.isNaN(Date.parse(timestampRaw))) {
+    postedAt = new Date(timestampRaw).toISOString();
+  } else if (typeof timestampRaw === "number" && Number.isFinite(timestampRaw)) {
+    postedAt = new Date(timestampRaw < 1e12 ? timestampRaw * 1000 : timestampRaw).toISOString();
+  }
+
+  return { externalId, sourceUrl, caption, postedAt, isPinned: postObj.isPinned === true };
+}
+
+/**
+ * Newest real posts first. Pinned posts sit at the top of the profile but are usually old,
+ * and would otherwise eat the whole per-venue budget (and feed stale dates to Gemini).
+ */
+function selectRecentPosts(posts: InstagramPostCandidate[], limit: number): InstagramPostCandidate[] {
+  const nowMs = Date.now();
+  return posts
+    .filter((post, index, arr) => arr.findIndex((entry) => entry.externalId === post.externalId) === index)
+    .filter((post) => !post.isPinned)
+    .filter((post) => !post.postedAt || nowMs - Date.parse(post.postedAt) <= MAX_POST_AGE_MS)
+    .sort((left, right) => (right.postedAt ?? "").localeCompare(left.postedAt ?? ""))
+    .slice(0, limit);
 }
 
 function extractInstagramPostCandidatesFromItem(username: string, item: unknown): InstagramPostCandidate[] {
@@ -160,6 +188,8 @@ function buildGeminiPrompt(captions: string[]): string {
   const truncated = captions.map(truncateCaption);
   return [
     "Extract upcoming public events from these Instagram captions. Return JSON array only, no prose.",
+    `Today is ${new Date().toISOString().slice(0, 10)} (Europe/Berlin). Captions may start with [Posted YYYY-MM-DD]: use that post date to infer the year of dates written without one.`,
+    "Only include events on or after today. Never move a past date into a later year.",
     "Each object: {title, date (YYYY-MM-DD), time, location, description}",
     "Omit events with unknown date. Exclude F-Sitzung, Fachschaftssitzung, meetings, votes — only public events (parties, concerts, etc.).",
     "",
@@ -266,7 +296,7 @@ function parseGeminiJsonArray(raw: string): ScrapedEvent[] {
   return events;
 }
 
-async function fetchInstagramDatasetItems(username: string, limit: number) {
+async function fetchInstagramDatasetItems(usernames: string[]) {
   const apifyApiToken = getRequiredValue(
     process.env.APIFY_API_TOKEN ??
       process.env.APIFY_API_KEY ??
@@ -277,22 +307,64 @@ async function fetchInstagramDatasetItems(username: string, limit: number) {
   );
 
   const apify = new ApifyClient({ token: apifyApiToken });
-  const run = await apify.actor(APIFY_ACTOR_ID).call({
-    usernames: [username],
-    resultsLimit: limit,
-    maxItems: limit,
-  });
+  // The profile scraper returns one item per profile (with latestPosts), so batch all
+  // usernames into a single actor run instead of one slow run per venue.
+  const run = await apify.actor(APIFY_ACTOR_ID).call({ usernames });
 
+  if (run.status && run.status !== "SUCCEEDED") {
+    throw new Error(`Apify run ${run.id} finished with status ${run.status}`);
+  }
   if (!run.defaultDatasetId) {
     return [];
   }
 
   const datasetItems = await apify.dataset(run.defaultDatasetId).listItems({
-    limit,
+    limit: Math.max(usernames.length, 1) * 2,
     clean: true,
   });
 
   return datasetItems.items;
+}
+
+/**
+ * Fetch recent posts for several profiles in one Apify run. Profiles missing from the
+ * dataset (private, renamed, blocked) map to an Error so callers can report them.
+ */
+export async function fetchLatestInstagramPostsForUsers(
+  usernames: string[],
+  limit: number = MAX_POSTS,
+): Promise<Map<string, InstagramPostCandidate[] | Error>> {
+  const normalized = Array.from(
+    new Set(usernames.map((name) => name.trim().replace(/^@/, "").toLowerCase()).filter(Boolean)),
+  );
+  const result = new Map<string, InstagramPostCandidate[] | Error>();
+  if (normalized.length === 0) return result;
+
+  const effectiveLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 10) : MAX_POSTS;
+  const items = await fetchInstagramDatasetItems(normalized);
+
+  for (const item of items) {
+    const itemObj = toObjectRecord(item);
+    const username = String(itemObj?.username ?? itemObj?.inputUrl ?? "")
+      .toLowerCase()
+      .replace(/^https?:\/\/(www\.)?instagram\.com\//, "")
+      .replace(/\/.*$/, "");
+    if (!username || !normalized.includes(username)) continue;
+    if (typeof itemObj?.error === "string") {
+      result.set(username, new Error(`Apify: ${itemObj.error}`));
+      continue;
+    }
+    const candidates = extractInstagramPostCandidatesFromItem(username, item);
+    result.set(username, selectRecentPosts(candidates, effectiveLimit));
+  }
+
+  for (const username of normalized) {
+    if (!result.has(username)) {
+      result.set(username, new Error("Profile missing from Apify dataset (private, renamed or blocked?)"));
+    }
+  }
+
+  return result;
 }
 
 export async function fetchLatestInstagramPosts(username: string, limit: number = MAX_POSTS): Promise<InstagramPostCandidate[]> {
@@ -302,14 +374,12 @@ export async function fetchLatestInstagramPosts(username: string, limit: number 
   }
 
   const effectiveLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 10) : MAX_POSTS;
-  const items = await fetchInstagramDatasetItems(normalizedUsername, effectiveLimit);
+  const items = await fetchInstagramDatasetItems([normalizedUsername]);
 
-  const posts = items
-    .flatMap((item) => extractInstagramPostCandidatesFromItem(normalizedUsername, item))
-    .filter((post, index, arr) => arr.findIndex((entry) => entry.externalId === post.externalId) === index)
-    .slice(0, effectiveLimit);
-
-  return posts;
+  return selectRecentPosts(
+    items.flatMap((item) => extractInstagramPostCandidatesFromItem(normalizedUsername, item)),
+    effectiveLimit,
+  );
 }
 
 async function tryParseWithKey(apiKey: string, prompt: string): Promise<ScrapedEvent[]> {

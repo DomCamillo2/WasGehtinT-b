@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { cronSecretMatches } from "@/lib/cron-auth";
 import { inferExternalCategoryFields } from "@/lib/data";
 import {
-  fetchLatestInstagramPosts,
+  fetchLatestInstagramPostsForUsers,
   parseEventsFromCaptions,
   type InstagramPostCandidate,
 } from "@/lib/scrape-events";
@@ -16,6 +16,12 @@ import {
 } from "@/lib/tuebingen-venues";
 
 export const runtime = "nodejs";
+// One batched Apify run (~30–90s) + Gemini; keep well clear of the default timeout.
+export const maxDuration = 300;
+
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+/** Same horizon as the cache far-future sweep: anything later is almost surely a mis-parse. */
+const MAX_INSTAGRAM_EVENT_FUTURE_MS = 160 * ONE_DAY_MS;
 
 const DEFAULT_VENUES = [
   "frau_holle_tuebingen",
@@ -238,42 +244,38 @@ function parseCaptionDate(caption: string): string | null {
     return null;
   }
 
-  if (!match[3] && candidate.getTime() < now.getTime() - 24 * 60 * 60 * 1000) {
-    candidate = new Date(Date.UTC(year + 1, month - 1, day, 12, 0, 0));
+  if (!match[3] && candidate.getTime() < now.getTime() - ONE_DAY_MS) {
+    // Only roll a yearless date into next year around New Year (e.g. "3.1." posted in December).
+    const nextYear = new Date(Date.UTC(year + 1, month - 1, day, 12, 0, 0));
+    if (nextYear.getTime() - now.getTime() > 100 * ONE_DAY_MS) {
+      return null;
+    }
+    candidate = nextYear;
   }
 
   return candidate.toISOString().slice(0, 10);
 }
 
-function normalizeEventDateForInstagram(dateIso: string): string {
+/**
+ * Gemini / caption dates: keep only plausible upcoming dates. Past dates are dropped instead of
+ * being bumped into next year (that produced far-future ghost events from old posts).
+ */
+function normalizeEventDateForInstagram(dateIso: string): string | null {
   const match = dateIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return dateIso;
-  const now = new Date();
-  const nowYear = now.getUTCFullYear();
-  const month = Number(match[2]);
-  const day = Number(match[3]);
+  if (!match) return null;
+  const candidate = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0));
+  if (Number.isNaN(candidate.getTime())) return null;
 
-  let candidate = new Date(Date.UTC(Number(match[1]), month - 1, day, 12, 0, 0));
-  if (Number.isNaN(candidate.getTime())) return dateIso;
-
-  const oneDayMs = 24 * 60 * 60 * 1000;
-  const maxFutureMs = 370 * oneDayMs;
-  const delta = candidate.getTime() - now.getTime();
-  const tooOld = delta < -oneDayMs;
-  const tooFarFuture = delta > maxFutureMs;
-  if (!tooOld && !tooFarFuture) {
-    return dateIso;
+  const delta = candidate.getTime() - Date.now();
+  if (delta < -ONE_DAY_MS || delta > MAX_INSTAGRAM_EVENT_FUTURE_MS) {
+    return null;
   }
-
-  // Normalize implausible years to current/next year based on calendar proximity.
-  const currentYearDate = new Date(Date.UTC(nowYear, month - 1, day, 12, 0, 0));
-  const nextYearDate = new Date(Date.UTC(nowYear + 1, month - 1, day, 12, 0, 0));
-  candidate = currentYearDate.getTime() >= now.getTime() - oneDayMs ? currentYearDate : nextYearDate;
-  return candidate.toISOString().slice(0, 10);
+  return dateIso;
 }
 
 function parseCaptionTime(caption: string): string {
-  const hhmm = caption.match(/(\d{1,2})[:.](\d{2})/);
+  // "22:00" or "22.00 Uhr" — a bare "12.12" is a date, not a time.
+  const hhmm = caption.match(/\b(\d{1,2}):(\d{2})\b/) ?? caption.match(/\b(\d{1,2})\.(\d{2})\s*uhr\b/i);
   if (hhmm) {
     const hour = Math.min(Math.max(Number(hhmm[1]), 0), 23);
     const minute = Math.min(Math.max(Number(hhmm[2]), 0), 59);
@@ -525,9 +527,25 @@ async function handleCronScrape(request: Request) {
   const venueErrors: string[] = [];
   const runVenues = pickVenuesForRun(VENUES, MAX_VENUES_PER_RUN);
 
+  let postsByVenue: Map<string, InstagramPostCandidate[] | Error>;
+  try {
+    postsByVenue = await fetchLatestInstagramPostsForUsers(runVenues, MAX_POSTS_PER_VENUE);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[cron/scrape] Apify batch failed: ${message}`);
+    return NextResponse.json(
+      { success: false, skipped: false, venuesChecked: runVenues, venueErrors: [`apify: ${message}`] },
+      { status: 502 },
+    );
+  }
+
   for (const venue of runVenues) {
     try {
-      const posts = await fetchLatestInstagramPosts(venue, MAX_POSTS_PER_VENUE);
+      const fetched = postsByVenue.get(venue.toLowerCase().replace(/^@/, ""));
+      if (!fetched || fetched instanceof Error) {
+        throw fetched ?? new Error("No Apify result");
+      }
+      const posts = fetched;
       totalFound += posts.length;
 
       // Filter down to new, event-like posts before touching Gemini.
@@ -567,7 +585,9 @@ async function handleCronScrape(request: Request) {
         const postsForFallbackOnly = newPosts.slice(postsForGemini.length);
         skippedByGeminiBudget += postsForFallbackOnly.length;
 
-        const captions = postsForGemini.map((p) => p.caption);
+        const captions = postsForGemini.map((p) =>
+          p.postedAt ? `[Posted ${p.postedAt.slice(0, 10)}] ${p.caption}` : p.caption,
+        );
         let allParsed: Awaited<ReturnType<typeof parseEventsFromCaptions>> = [];
         if (captions.length > 0) {
           try {
@@ -584,7 +604,9 @@ async function handleCronScrape(request: Request) {
         const eventsToInsert: Array<{ post: InstagramPostCandidate; event: ReturnType<typeof parseEventsFromCaptionFallback>[0] }> = [];
         if (allParsed.length > 0) {
           for (const event of allParsed) {
-            event.date = normalizeEventDateForInstagram(event.date);
+            const normalizedDate = normalizeEventDateForInstagram(event.date);
+            if (!normalizedDate) continue;
+            event.date = normalizedDate;
             // Best-effort: attribute event to the post whose caption contains the event date.
             // German captions use DD.MM — never MM.DD.
             const [, yyyy, mm, dd] = event.date.match(/^(\d{4})-(\d{2})-(\d{2})/) ?? [];
@@ -610,7 +632,9 @@ async function handleCronScrape(request: Request) {
           for (const post of fallbackPosts) {
             const fallbackEvents = parseEventsFromCaptionFallback(post.caption, venue);
             for (const event of fallbackEvents) {
-              event.date = normalizeEventDateForInstagram(event.date);
+              const normalizedDate = normalizeEventDateForInstagram(event.date);
+              if (!normalizedDate) continue;
+              event.date = normalizedDate;
               eventsToInsert.push({ post, event });
             }
           }

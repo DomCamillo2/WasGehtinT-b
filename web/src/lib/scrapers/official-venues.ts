@@ -18,6 +18,7 @@ export {
   fetchDaiEvents,
 } from "@/lib/scrapers/generic-calendar";
 export { fetchPartykelEvents } from "@/lib/scrapers/partykel";
+export { fetchTuebingenHighlightEvents } from "@/lib/scrapers/tuebingen-highlights";
 export {
   fetchRedditEvents,
   fetchRedditEventBatches,

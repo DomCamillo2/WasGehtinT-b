@@ -105,6 +105,7 @@ export async function GET(request: Request) {
       usedBaseFallback: syncResult.usedBaseFallback,
       sourcesSucceeded: bundle.sourcesSucceeded,
       sourcesFailed: bundle.sourcesFailed,
+      sourcesEmpty: bundle.sourcesEmpty,
       sourcesSwept: syncResult.sourcesSwept,
       durationMs: Date.now() - startedAt,
     }, {

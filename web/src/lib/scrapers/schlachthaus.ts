@@ -9,9 +9,31 @@ import {
 } from "@/lib/scrapers/shared";
 
 const SCHLACHTHAUS_EVENT_PATTERN =
-  /^(MO|DI|MI|DO|FR|SA|SO)\s+(\d{1,2})\.(\d{1,2})\.\s*(?:\|\s*)?(.+?)(?:\s*\|\s*(\d{1,2})[.:](\d{2}))?$/i;
+  /^(MO|DI|MI|DO|FR|SA|SO|XX)\s+(\d{1,2})\.(\d{1,2})\.\s*(?:\|\s*)?(.+?)(?:\s*\|\s*(\d{1,2})[.:](\d{2}))?$/i;
 
 function collectSchlachthausCandidateLines($: cheerio.CheerioAPI): string[] {
+  // 2026 site: <article class="event"><span class="day">FR</span><span class="date-num">4.12.</span>
+  //   <h3>TITLE</h3>…<div class="hour">22:00</div></article>
+  const articleCandidates = $("article.event")
+    .toArray()
+    .map((node) => {
+      const item = $(node);
+      const clean = (value: string) => value.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+      const dateNum = item.find(".date-num").first().clone();
+      dateNum.find(".date-range-next").remove();
+      const date = clean(dateNum.text()).replace(/\.?$/, ".");
+      const weekday = clean(item.find(".day").first().text()) || "XX";
+      const title = clean(item.find("h3").first().text());
+      const hour = clean(item.find(".hour").first().text());
+      if (!date || !title) return "";
+      return `${weekday} ${date} ${title}${hour ? ` | ${hour}` : ""}`;
+    })
+    .filter((line) => line.length > 0);
+
+  if (articleCandidates.length > 0) {
+    return articleCandidates;
+  }
+
   const headingCandidates = $("h2, h3, h4, h5, h6")
     .toArray()
     .map((node) => $(node).text().replace(/\s+/g, " ").replace(/\u00a0/g, " ").trim())
@@ -99,6 +121,10 @@ export async function fetchSchlachthausEvents(): Promise<PartyCard[]> {
       });
       if (!eventDate) {
         continue;
+      }
+      if (hour < 6) {
+        // "31.12. / 1.1. … 00.30" — after-midnight start belongs to the next day.
+        eventDate.setTime(eventDate.getTime() + 24 * 60 * 60 * 1000);
       }
 
       const eventId = generateEventId("schlachthaus", eventDate, title);
