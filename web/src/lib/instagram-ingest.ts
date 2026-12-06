@@ -1,6 +1,7 @@
 import "server-only";
 
 import { inferExternalCategoryFields } from "@/lib/data";
+import { normalizeCategorySlug } from "@/lib/event-category-slug";
 import { parseEventsFromCaptions, type InstagramPostCandidate } from "@/lib/scrape-events";
 import { sanitizeExternalEventTitle } from "@/lib/sanitize-event-title";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
@@ -415,7 +416,7 @@ async function insertEventRow(input: {
     location_name: input.location,
     music_genre: input.musicGenre,
     scraped_at: scrapedAt,
-    category_slug: inferred.category_slug,
+    category_slug: normalizeCategorySlug(inferred.category_slug).slug,
     category_label: inferred.category_label,
     event_scope: inferred.event_scope,
     is_all_day: false,
