@@ -13,6 +13,8 @@ export type DiscoverVisualCategory =
   | "market"
   | "community"
   | "culture"
+  | "lecture"
+  | "sports"
   | "daytime"
   | "nightlife";
 
@@ -72,6 +74,17 @@ const CATEGORY_FALLBACK_HEROES: Record<DiscoverVisualCategory, readonly string[]
     "https://images.unsplash.com/photo-1478720568477-152d9b164e26?auto=format&fit=crop&w=1200&q=80",
     "https://images.unsplash.com/photo-1485846234645-a62644f84728?auto=format&fit=crop&w=1200&q=80",
   ],
+  lecture: [
+    "https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=1200&q=80",
+    "https://images.unsplash.com/photo-1481627834876-b7833e8f5570?auto=format&fit=crop&w=1200&q=80",
+    "https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?auto=format&fit=crop&w=1200&q=80",
+    "https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1200&q=80",
+  ],
+  sports: [
+    "https://images.unsplash.com/photo-1461896836934-ffe607ba8211?auto=format&fit=crop&w=1200&q=80",
+    "https://images.unsplash.com/photo-1552674605-db6ffd4facb5?auto=format&fit=crop&w=1200&q=80",
+    "https://images.unsplash.com/photo-1530549387789-4c1017266635?auto=format&fit=crop&w=1200&q=80",
+  ],
   daytime: [
     "https://images.unsplash.com/photo-1449824913935-59a10b8d2000?auto=format&fit=crop&w=1200&q=80",
     "https://images.unsplash.com/photo-1467269204594-9661b134dd2b?auto=format&fit=crop&w=1200&q=80",
@@ -130,6 +143,18 @@ const CATEGORY_PEXELS_QUERIES: Record<DiscoverVisualCategory, readonly string[]>
     "cinema theater seats empty elegant",
     "museum visitors looking at paintings",
     "lecture hall audience academic talk",
+  ],
+  lecture: [
+    "lecture hall students listening professor",
+    "university library bookshelves study",
+    "academic conference talk audience",
+    "museum guided tour visitors",
+  ],
+  sports: [
+    "runners city race start line",
+    "outdoor running event crowd europe",
+    "athletics track sprint start",
+    "horse riding show jumping tournament",
   ],
   daytime: [
     "european old town plaza sunny daytime",
@@ -277,13 +302,27 @@ export function classifyDiscoverVisualCategory(party: PartyCard): DiscoverVisual
     return "market";
   }
 
+  // Sports first: runs, tournaments, races (but "Folk-Marathon" is a music series).
+  const titleText = compact(party.title).toLowerCase(); // title only: descriptions say "Ablauf", "Cup" etc.
+  if (/\b(\w*lauf|triathlon|\w*turnier|\w*rennen|(?<!folk[\s-])marathon|cup)\b/.test(titleText) && !/\b(konzert|jazz|folk)\b/.test(titleText)) {
+    return "sports";
+  }
+
   if (
-    /\b(jazz|jam\s*session|konzert|concert|quartett|trio|orchester|cello|piano|song\s*slam|acoustic|gitarre)\b/.test(
+    /\b(jazz|jam\s*session|konzert|concert|quartett|trio|orchester|cello|piano|song\s*slam|acoustic|gitarre|metal\w*|punk|dub|live)\b/.test(
       text,
     ) ||
     /\b(jazz|rock|indie|classical)\b/i.test(compact(party.music_genre))
   ) {
     return "live-music";
+  }
+
+  // Talks, guided tours, university events: lecture-hall imagery instead of random stock photos.
+  if (
+    /\b(vortrag|vorlesung|ringvorlesung|f\u00fchrung|kolloquium|symposium|tagung|seminar|verleihung|museum|wissenschaft\w*)\b/.test(text) ||
+    (/\buni(?:versit[a\u00e4]t)?\s*t[u\u00fc]bingen\b/.test(text) && !/\b(party|club|dj)\b/.test(text))
+  ) {
+    return "lecture";
   }
 
   if (

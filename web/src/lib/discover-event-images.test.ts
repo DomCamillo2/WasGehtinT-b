@@ -63,3 +63,22 @@ describe("assignDiscoverHeroUrlsForParties", () => {
     expect(heroImageIdentity(heroes.a!)).not.toBe(heroImageIdentity(heroes.b!));
   });
 });
+
+describe("classifyDiscoverVisualCategory — matching imagery", () => {
+  const cat = (title: string, extra: Partial<PartyCard> = {}) =>
+    classifyDiscoverVisualCategory(party({ id: title, title, ...extra }));
+
+  it("uses lecture imagery for university talks and guided tours", () => {
+    expect(cat("Jenseits der Vitrine: Führung durch das Museum WeltKulturen", { vibe_label: "Uni Tübingen", location_name: "Uni Tübingen" })).toBe("lecture");
+    expect(cat("Recht als Grundlage für sozialen Frieden", { vibe_label: "Uni Tübingen", location_name: "Uni Tübingen" })).toBe("lecture");
+  });
+  it("uses sports imagery for runs and tournaments, not for the Folk-Marathon", () => {
+    expect(cat("Spitzberglauf", { vibe_label: "Stadt-Highlight", location_name: "Tübingen" })).toBe("sports");
+    expect(cat("Reitturnier (Dressur/ Springen)", { vibe_label: "Stadt-Highlight", location_name: "Tübingen" })).toBe("sports");
+    expect(cat("Folk Marathon Tübingen 2026/27", { vibe_label: "Sudhaus", location_name: "Sudhaus" })).not.toBe("sports");
+    expect(cat("Konzert", { description: "Ablauf des Abends", vibe_label: "Sudhaus", location_name: "Sudhaus" })).not.toBe("sports");
+  });
+  it("treats metal/live nights as live music", () => {
+    expect(cat("Metalnight", { vibe_label: "Epplehaus", location_name: "Epplehaus" })).toBe("live-music");
+  });
+});
