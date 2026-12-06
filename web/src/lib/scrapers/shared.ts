@@ -32,7 +32,8 @@ export const TUEBINGEN_HIGHLIGHTS_INDEX_URL =
 export const TUEBINGEN_HIGHLIGHTS_URL =
   "https://www.tuebingen-info.de/de/tuebinger-flair/kultur-veranstaltungen-tickets/vorschau-2026-2027";
 export const PARTYKEL_URL = "https://www.partykel.info/events/day/events/";
-export const REDDIT_SUBREDDITS = (process.env.EXTERNAL_EVENTS_REDDIT_SUBREDDITS ?? "tuebingen,reutlingen,stuttgart")
+// Off by default: Reddit answers 403 to Vercel/datacenter IPs and made every refresh "partial".
+export const REDDIT_SUBREDDITS = (process.env.EXTERNAL_EVENTS_REDDIT_SUBREDDITS ?? "")
   .split(",")
   .map((value) => value.trim().toLowerCase())
   .filter((value) => value.length > 0);

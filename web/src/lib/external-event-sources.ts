@@ -29,7 +29,7 @@ export const EXTERNAL_EVENTS_LONG_HORIZON_MS: Readonly<Record<string, number>> =
 };
 
 function redditIngestSources(): string[] {
-  return (process.env.EXTERNAL_EVENTS_REDDIT_SUBREDDITS ?? "tuebingen,reutlingen,stuttgart")
+  return (process.env.EXTERNAL_EVENTS_REDDIT_SUBREDDITS ?? "")
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter((value) => value.length > 0)
