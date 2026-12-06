@@ -326,7 +326,7 @@ Konkrete Projektdateien:
 
 Aktuelle Logik:
 
-- `src/lib/scrape-events.ts` nutzt den Apify-Actor `apify/instagram-profile-scraper`.
+- `/api/cron/scrape` startet nur einen Apify-Lauf (`apify/instagram-scraper`, ein Lauf für alle Accounts, Kostenlimit pro Lauf); Apify ruft danach `/api/apify/webhook` auf, dort werden Posts ausgewertet und gespeichert (`scrape_state`, `instagram_posts`).
 - `fetchLatestInstagramPosts(...)` lädt die letzten Posts eines konfigurierten Venue-Accounts.
 - `parseEventsFromCaptions(...)` nutzt Gemini, um aus Captions strukturierte Events zu extrahieren.
 - `src/app/api/cron/scrape/route.ts` dedupliziert Posts und Eventkandidaten und schreibt mit `getSupabaseAdmin()` nach `external_events_cache`.
@@ -336,7 +336,7 @@ Nutze für diese Pipeline nur serverseitige Secrets und serverseitige Clients.
 
 Relevante Umgebungsvariablen in der aktuellen Implementierung:
 
-- `APIFY_API_TOKEN`
+- `NewAPIFYKEY`, `APIFY_WEBHOOK_SECRET`
 - `GEMINI_API_KEY`
 - `CRON_SECRET`
 - `INSTAGRAM_SCRAPE_VENUES`

@@ -1,6 +1,8 @@
 {
   "crons": [
-    { "path": "/api/external-events/refresh", "schedule": "0 5 * * *" },
-    { "path": "/api/cron/scrape", "schedule": "30 5 * * *" }
+    {
+      "path": "/api/external-events/refresh",
+      "schedule": "0 5 * * *"
+    }
   ]
 }

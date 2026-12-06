@@ -29,7 +29,7 @@ In Vercel unter **Project Settings → Environment Variables** eintragen:
 - `INTERNAL_ADMIN_EMAILS` (kommagetrennt)
 - `EXTERNAL_EVENTS_REFRESH_TOKEN` (optional, aber empfohlen)
 - `CRON_SECRET` (**required** for GitHub Actions → `/api/external-events/refresh` and `/api/cron/scrape`)
-- `APIFY_API_TOKEN` (Instagram scrape)
+- `NewAPIFYKEY` (Apify token) + `APIFY_WEBHOOK_SECRET` (Instagram scrape, async via webhook)
 - `GEMINI_API_KEY` (Instagram caption parse + optional category enrichment)
 - `CLUBHAUS_EVENTS_URL` (override seasonal Clubhaus listing URL)
 - `DIGINIGHTS_URLS` (optional; city paths currently 404 — prefer `https://diginights.com`)
