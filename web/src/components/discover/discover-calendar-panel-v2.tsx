@@ -25,7 +25,7 @@ type Props = {
   upvoteCounts: Record<string, number>;
   upvotedPartyIds: string[];
   formatEventDate: (iso: string) => string;
-  formatEventTime: (iso: string) => string;
+  formatEventTime: (event: DiscoverEvent) => string;
   venueLabel: (event: DiscoverEvent) => string;
   onUpvote: (eventId: string) => void;
 };
@@ -213,7 +213,7 @@ export function DiscoverCalendarPanelV2({
                 upvoteCount={upvoteCounts[event.id] ?? event.upvoteCount ?? 0}
                 upvotedByMe={upvotedPartyIds.includes(event.id)}
                 dateLabel={formatEventDate(event.startsAt)}
-                timeLabel={formatEventTime(event.startsAt)}
+                timeLabel={formatEventTime(event)}
                 venueLabel={venueLabel(event)}
                 onUpvote={() => onUpvote(event.id)}
               />

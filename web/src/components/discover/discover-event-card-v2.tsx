@@ -21,46 +21,17 @@ type Props = {
   onUpvote: () => void;
 };
 
-function InterestStack({ count, hostAvatarUrl }: { count: number; hostAvatarUrl: string | null }) {
-  const n = Math.max(0, count);
-  if (n <= 0) {
-    return (
-      <span className="text-[10px] font-medium tabular-nums text-[#e8e1db] sm:text-xs">0 dabei</span>
-    );
-  }
-  const showOverflow = n > 3;
-  const overflow = n - 3;
-
+/** Real upvote count only — nothing rendered at 0, no placeholder avatars. */
+function InterestCount({ count }: { count: number }) {
+  const n = Math.max(0, Math.floor(count));
+  if (n <= 0) return null;
   return (
-    <div className="flex min-w-0 items-center gap-1 sm:gap-2">
-      <div
-        className="flex -space-x-1 shrink-0 sm:-space-x-1.5"
-        aria-label={n === 1 ? "1 Person interessiert" : `${n} Personen interessiert`}
-      >
-        {Array.from({ length: Math.min(3, n) }, (_, i) => {
-          const isFirst = i === 0 && hostAvatarUrl;
-          return (
-            <div
-              key={i}
-              className="relative h-5 w-5 shrink-0 overflow-hidden rounded-full border-2 border-stone-900/80 bg-stone-800 sm:h-7 sm:w-7"
-              style={{ zIndex: 3 - i }}
-            >
-              {isFirst ? (
-                <Image src={hostAvatarUrl} alt="" width={28} height={28} className="h-full w-full object-cover" />
-              ) : (
-                <div className="h-full w-full bg-[#221e1a]" aria-hidden="true" />
-              )}
-            </div>
-          );
-        })}
-        {showOverflow ? (
-          <div className="relative z-0 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-stone-900/80 bg-stone-900 text-[7px] font-bold text-stone-200 sm:h-7 sm:w-7 sm:text-[9px]">
-            +{overflow}
-          </div>
-        ) : null}
-      </div>
-      <span className="text-[10px] font-medium tabular-nums text-[#e8e1db] sm:text-xs">{n} dabei</span>
-    </div>
+    <span
+      className="text-[10px] font-medium tabular-nums text-[#e8e1db] sm:text-xs"
+      aria-label={n === 1 ? "1 Person ist dabei" : `${n} Personen sind dabei`}
+    >
+      {n} dabei
+    </span>
   );
 }
 
@@ -164,7 +135,7 @@ export function DiscoverEventCardV2({
                 )}
                 <span className="truncate">{venueLabel}</span>
               </p>
-              <InterestStack count={upvoteCount} hostAvatarUrl={event.hostAvatarUrl} />
+              <InterestCount count={upvoteCount} />
               <p className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#d9a06a] sm:text-xs">
                 Mehr Infos
                 <ChevronRight className="h-3 w-3" aria-hidden="true" />

@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { DISCOVER_DEFAULT_WEEKS, DISCOVER_MAX_WEEKS } from "@/lib/discover-window";
 import { unstable_cache } from "next/cache";
 import { getCommunityHangoutsForDiscover, getExternalEvents, getPublicParties } from "@/lib/data";
 import type { DiscoverFilterKey } from "@/lib/discover-filters";
@@ -8,7 +9,6 @@ import {
   isIsoDate,
   weeksNeededToCoverIsoDate,
 } from "@/lib/discover-calendar";
-import { applyTrafficBasedUpvoteEstimates } from "@/lib/discover-traffic-upvotes";
 import {
   assignDiscoverHeroUrlsForParties,
 } from "@/lib/discover-event-images";
@@ -17,8 +17,8 @@ import { createClient } from "@/lib/supabase/server";
 import { PartyCard } from "@/lib/types";
 import { DiscoverEvent, mapPartyCardToDiscoverEvent } from "@/services/discover/discover-view-model";
 
-const DEFAULT_WEEKS = 4;
-const MAX_WEEKS = 24;
+const DEFAULT_WEEKS = DISCOVER_DEFAULT_WEEKS;
+const MAX_WEEKS = DISCOVER_MAX_WEEKS;
 
 function isMissingColumnError(code: string | undefined) {
   return code === "42703" || code === "PGRST204";
@@ -260,15 +260,12 @@ export async function loadDiscoverPageData(searchParams: DiscoverSearchParams): 
     }
   }
 
-  // Fill low/empty counts with deterministic traffic-based estimates
-  // so discover ranking and social proof look realistic before enough real usage accumulates.
-  const modeledUpvotes = applyTrafficBasedUpvoteEstimates(parties, upvoteCountMap);
-
   const partiesWithHostData = [...enrichedDbParties, ...communityHangouts, ...externalParties];
 
   const partiesWithUpvotes = partiesWithHostData.map((party) => ({
     ...party,
-    upvote_count: modeledUpvotes.get(party.id) ?? upvoteCountMap.get(party.id) ?? 0,
+    // Real upvotes only — no modeled / fake social proof.
+    upvote_count: upvoteCountMap.get(party.id) ?? 0,
     upvoted_by_me: upvotedByMe.has(party.id),
   }));
 
