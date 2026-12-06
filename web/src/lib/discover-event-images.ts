@@ -304,7 +304,7 @@ export function classifyDiscoverVisualCategory(party: PartyCard): DiscoverVisual
 
   // Sports first: runs, tournaments, races (but "Folk-Marathon" is a music series).
   const titleText = compact(party.title).toLowerCase(); // title only: descriptions say "Ablauf", "Cup" etc.
-  if (/\b(\w*lauf|triathlon|turnier|\w*rennen|(?<!folk[\s-])marathon|cup)\b/.test(titleText) && !/\b(konzert|jazz|folk)\b/.test(titleText)) {
+  if (/\b(\w*lauf|triathlon|\w*turnier|\w*rennen|(?<!folk[\s-])marathon|cup)\b/.test(titleText) && !/\b(konzert|jazz|folk)\b/.test(titleText)) {
     return "sports";
   }
 
