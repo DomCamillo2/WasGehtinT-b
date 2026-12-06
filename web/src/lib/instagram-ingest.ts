@@ -15,19 +15,17 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 /** Same horizon as the cache far-future sweep: anything later is almost surely a mis-parse. */
 const MAX_INSTAGRAM_EVENT_FUTURE_MS = 160 * ONE_DAY_MS;
 
+// Removed (Apify: "Profile does not exist"): kuckuck_bar_tuebingen, luscht.tuebingen,
+// schoener_wohnen_tuebingen, schoener_leben_tuebingen.
 const DEFAULT_VENUES = [
   "frau_holle_tuebingen",
   "stadtkindtuebingen",
-  "kuckuck_bar_tuebingen",
   "queerspaceparties",
-  "luscht.tuebingen",
   "zahnis_tuebingen",
   "schwarzes_schaf_tuebingen",
   "fsk.tuebingen",
   "fachschaftmedizintuebingen",
   "fachschaftmewi",
-  "schoener_wohnen_tuebingen",
-  "schoener_leben_tuebingen",
 ];
 
 const CONFIGURED_VENUES =
