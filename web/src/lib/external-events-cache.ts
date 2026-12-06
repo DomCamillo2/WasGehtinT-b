@@ -1,3 +1,4 @@
+import { normalizeCategorySlug } from "@/lib/event-category-slug";
 import { PartyCard } from "@/lib/types";
 import {
   EXTERNAL_EVENTS_LONG_HORIZON_MS,
@@ -65,7 +66,7 @@ function buildBaseRow(event: PartyCard, scrapedAt: string) {
 function buildExtendedRow(event: PartyCard, scrapedAt: string) {
   return {
     ...buildBaseRow(event, scrapedAt),
-    category_slug: event.category_slug ?? null,
+    category_slug: normalizeCategorySlug(event.category_slug).slug,
     category_label: event.category_label ?? null,
     event_scope: event.event_scope ?? null,
     is_all_day: event.is_all_day === true,
@@ -156,6 +157,17 @@ export async function syncExternalEventsToCache(
     .filter((source) => source.length > 0 && knownSources.has(source));
 
   const sanitizedEvents = events.map(sanitizeEventForCache);
+
+  const unknownSlugs = new Map<string, number>();
+  for (const event of sanitizedEvents) {
+    const { unknown } = normalizeCategorySlug(event.category_slug);
+    if (unknown) unknownSlugs.set(unknown, (unknownSlugs.get(unknown) ?? 0) + 1);
+  }
+  if (unknownSlugs.size > 0) {
+    console.warn(
+      `[external-events-cache] Unknown category slugs mapped before upsert: ${JSON.stringify(Object.fromEntries(unknownSlugs))}`,
+    );
+  }
 
   if (sanitizedEvents.length === 0) {
     await deleteExpiredRows(nowIso);
