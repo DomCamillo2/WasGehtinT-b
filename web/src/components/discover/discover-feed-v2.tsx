@@ -233,16 +233,30 @@ export function DiscoverFeedV2({
 
   useEffect(() => {
     let ticking = false;
+    let lastY = window.scrollY;
     const applyCompact = () => {
       ticking = false;
-      const compact = window.scrollY > 96;
+      const y = window.scrollY;
       const el = headerRef.current;
       if (!el) return;
+      const compact = y > 96;
       if (compact) {
         if (!el.hasAttribute("data-compact")) el.setAttribute("data-compact", "");
       } else if (el.hasAttribute("data-compact")) {
         el.removeAttribute("data-compact");
       }
+
+      // Mobile: the header (brand + search + views + chips) fills ~1/3 of the screen, so slide it
+      // away while scrolling down and bring it back on any upward scroll. Never hide while the
+      // search field has focus (keyboard open) or near the top of the page.
+      const delta = y - lastY;
+      const searchFocused = el.contains(document.activeElement) && document.activeElement !== document.body;
+      if (y < 160 || delta < -6 || searchFocused) {
+        if (el.hasAttribute("data-hidden")) el.removeAttribute("data-hidden");
+      } else if (delta > 10 && !el.hasAttribute("data-hidden")) {
+        el.setAttribute("data-hidden", "");
+      }
+      if (Math.abs(delta) > 6) lastY = y;
     };
     const onScroll = () => {
       if (ticking) return;

@@ -385,6 +385,21 @@ html.dark .discover-ui-v2 .discover-header-glass {
 .discover-ui-v2 .discover-header-glass[data-compact] {
   padding-bottom: 0.5rem;
 }
+@media (max-width: 639px) {
+  .discover-ui-v2 .discover-header-glass {
+    will-change: transform;
+    transition: transform 200ms ease-out, padding-bottom 160ms ease-out,
+      background-color 160ms ease-out, border-color 160ms ease-out;
+  }
+  .discover-ui-v2 .discover-header-glass[data-hidden] {
+    transform: translateY(-100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .discover-ui-v2 .discover-header-glass {
+    transition: none;
+  }
+}
 .discover-ui-v2 .discover-header-brand-row {
   margin-bottom: 0.75rem;
   transition: margin-bottom 160ms ease-out;

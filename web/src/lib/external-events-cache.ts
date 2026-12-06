@@ -66,7 +66,7 @@ function buildBaseRow(event: PartyCard, scrapedAt: string) {
 function buildExtendedRow(event: PartyCard, scrapedAt: string) {
   return {
     ...buildBaseRow(event, scrapedAt),
-    category_slug: normalizeCategorySlug(event.category_slug).slug,
+    category_slug: normalizeCategorySlug(event.category_slug, `${event.title} ${event.description ?? ""}`).slug,
     category_label: event.category_label ?? null,
     event_scope: event.event_scope ?? null,
     is_all_day: event.is_all_day === true,
